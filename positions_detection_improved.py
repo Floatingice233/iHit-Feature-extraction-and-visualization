@@ -110,12 +110,18 @@ def interpolate_sequence(seq: list) -> list:
 
 
 def process_from_sources(sources: list, output_dir: str):
-    """从给定的 FrameSource 列表中提取鼻尖 + 左右眼位置"""
+    """从给定的 FrameSource 列表中提取鼻尖 + 左右眼位置，逐片段写入避免内存堆积"""
     os.makedirs(output_dir, exist_ok=True)
 
-    dict_nose  = {}
-    dict_left  = {}
-    dict_right = {}
+    pkl_paths = {
+        "nose":  os.path.join(output_dir, "nose_positions.pkl"),
+        "leye":  os.path.join(output_dir, "leye_positions.pkl"),
+        "reye":  os.path.join(output_dir, "reye_positions.pkl"),
+    }
+    # 初始化空 pkl
+    for path in pkl_paths.values():
+        with open(path, 'wb') as f:
+            pickle.dump({}, f)
 
     print(f"  开始处理 {len(sources)} 个片段，共约 {sum(s.frame_count for s in sources)} 帧...")
     sys.stdout.flush()
@@ -177,21 +183,24 @@ def process_from_sources(sources: list, output_dir: str):
                 iris_r[1] + corner_r[1] + lid_r[1],
             ])
 
-        dict_nose[source.clip_name]  = interpolate_sequence(nose_seq)
-        dict_left[source.clip_name]  = interpolate_sequence(left_seq)
-        dict_right[source.clip_name] = interpolate_sequence(right_seq)
+        # 逐片段增量写入 pkl，避免所有片段数据堆积在内存
+        for key, seq, pkl_key in [
+            ("nose", nose_seq, "nose"),
+            ("left", left_seq, "leye"),
+            ("right", right_seq, "reye"),
+        ]:
+            path = pkl_paths[pkl_key]
+            with open(path, 'rb') as f:
+                data = pickle.load(f)
+            data[source.clip_name] = interpolate_sequence(seq)
+            with open(path, 'wb') as f:
+                pickle.dump(data, f)
+
         source.close()
         print(f"\r    进度: {total}/{total} (100%) - 完成")
         sys.stdout.flush()
 
-    for fname, data in [
-        ("nose_positions.pkl",  dict_nose),
-        ("leye_positions.pkl",  dict_left),
-        ("reye_positions.pkl",  dict_right),
-    ]:
-        path = os.path.join(output_dir, fname)
-        with open(path, 'wb') as f:
-            pickle.dump(data, f)
+    for path in pkl_paths.values():
         print(f"  [OK] 已保存: {path}")
 
 

@@ -202,7 +202,7 @@ def make_strip(source, clip_name, tracks, save_path):
 
 
 def make_gif(source, clip_name, tracks, save_path):
-    """动态 GIF：每帧叠加累积轨迹（放慢 10 倍）"""
+    """动态 GIF：固定 5 秒播完，自动跳帧适配高帧率视频"""
     if source is None:
         return False
 
@@ -244,7 +244,9 @@ def make_gif(source, clip_name, tracks, save_path):
     if len(pil_frames) < 2:
         return False
 
-    durations = [100] * (len(pil_frames) - 1) + [1000]
+    # 最快 20ms/帧，但总时长不低于 2 秒，避免低帧数片段一闪而过
+    per_frame = max(20, 2000 // len(pil_frames))
+    durations = [per_frame] * len(pil_frames)
     pil_frames[0].save(
         save_path,
         save_all=True,

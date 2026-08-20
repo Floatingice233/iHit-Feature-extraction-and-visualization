@@ -66,7 +66,8 @@ class FrameSource:
         return self._height
 
     def iter_frames(self):
-        """Sequential iteration: yields (index, frame). Use for extraction pipeline."""
+        """Sequential iteration: yields (index, frame). Use for extraction pipeline.
+        Does NOT cache frames — memory-efficient for batch processing."""
         if self.is_video:
             self._cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
             idx = 0
@@ -74,14 +75,12 @@ class FrameSource:
                 ret, frame = self._cap.read()
                 if not ret:
                     break
-                self._cache.append(frame)
                 yield idx, frame
                 idx += 1
         else:
             for i in range(self._frame_count):
                 path = os.path.join(self.source_path, f"{i}.jpg")
                 frame = cv2.imread(path)
-                self._cache.append(frame)
                 yield i, frame
 
     def get_frame(self, i):
