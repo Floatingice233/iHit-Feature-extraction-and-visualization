@@ -6,6 +6,8 @@
 界面沿用原 `web/` 的视觉样式（深色品牌标记、白色卡片、蓝色主色、琥珀/绿色/红色信号色），
 桌面封装只增加系统窗口、文件夹选择器、应用图标和用户数据目录，不改分析口径。
 
+发行页：<https://github.com/Floatingice233/iHit-Feature-extraction-and-visualization/releases/tag/ihit-desktop-v1.0.0>
+
 ## 已包含的功能
 
 - 拖入或从片段库选择一个 vHIT 头脉冲视频（.mp4 / .avi / .mkv / .mov），在应用内直接查看
@@ -24,8 +26,8 @@
 推荐从 Release 下载安装包 `iHIT-1.0.0-windows-x64-setup.exe`，双击安装；安装过程不需要管理员权限，
 也不需要联网。安装完成后从开始菜单或桌面快捷方式启动。
 
-也可以用便携版压缩包：解压后运行 `iHIT.exe`（首次启动稍慢，随后会预热模型）。
-
+- 安装包约 1.7 GB，安装后约 4.3 GB；首次启动会预热模型，通常需要数十秒。
+- 当前安装包没有商业代码签名证书。Windows SmartScreen 可能提示“已保护你的电脑”，需点“更多信息 → 仍要运行”。
 - 系统需要 Microsoft Edge WebView2 Runtime；Windows 11 已内置，Windows 10 可由安装包或系统更新提供。
 - 使用 LocoTrack 需要 NVIDIA 显卡、较新的显卡驱动，建议显存 ≥ 4 GB（约需 2.5 GB 显存）；
   不满足时界面会自动退回 MediaPipe。
@@ -45,10 +47,11 @@
 打开 dmg，把 `iHIT.app` 拖到「应用程序」。
 
 > **首次打开提示**：当前构建没有 Apple Developer 账号的签名与公证，属于 ad-hoc 签名的内部工具。
-> 首次被系统拦截时，在「应用程序」里右键 `iHIT.app` →「打开」，再确认打开；
-> 或在终端执行 `xattr -dr com.apple.quarantine /Applications/iHIT.app` 后再启动。
-> 如果之后换了网络或 macOS 版本仍提示，请以“仍要打开”允许一次。没有公证不等于应用会访问数据，
-> 但这是分发不受信任软件时需要你自行决定的信任边界。
+> 首次被系统拦截时，先在 Finder 里双击一次 `iHIT.app`，再打开「系统设置 → 隐私与安全性 → 安全性」，
+> 在底部点击「仍要打开 / Open Anyway」并输入登录密码；部分 macOS 版本也可在「应用程序」里右键
+> `iHIT.app` →「打开」。若仍无法启动，可在终端执行
+> `xattr -dr com.apple.quarantine /Applications/iHIT.app` 后再启动。
+> 没有公证不等于应用会访问数据，但这是分发不受信任软件时需要你自行决定的信任边界。
 
 - macOS 版只使用 MediaPipe CPU 路径；没有 LocoTrack。
 - 默认片段库在 `~/Library/Application Support/iHIT/clips/`，缓存、日志和 WebView 数据也在该目录下。
@@ -84,7 +87,7 @@ powershell -ExecutionPolicy Bypass -File desktop\build_windows.ps1
 
 - 产物：`desktop\.build\dist-win\iHIT\iHIT.exe`（约 4.3 GB，含 torch/CUDA）；安装包输出到 `release\windows\`。
 - 想跳过 GPU 依赖做快速调试：`build_windows.ps1 -CpuOnly -NoInstaller`；此时 LocoTrack 会被禁用，仅保留 MediaPipe。
-- 构建 Windows 安装包需安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php)（提供 `ISCC.exe`）。
+- 构建 Windows 安装包需安装 [Inno Setup 6 或 7](https://jrsoftware.org/isinfo.php)（提供 `ISCC.exe`；本机实际用 7.1.1 构建）。
 - 依赖版本均锁在 `requirements-runtime.txt`、`requirements-build.txt`、`requirements-win-gpu.txt`。
   原始 `requirements.txt` 中的 `mediapipe==0.10.11` 已无法从当前 PyPI 重新获取，桌面构建改用仍保留
   `mp.solutions` API 的 `0.10.21`；这已用 MediaPipe 与 LocoTrack 两条路径做过端到端验证。
@@ -143,4 +146,10 @@ ihit-app/
   - MediaPipe：`LA_negative_p16_1.avi`，79 帧，gain 0.2165、r -0.3773；
   - LocoTrack：`LL_positive_p13_11.mp4`，172 帧，gain 0.4579、r 0.7162。
   两者运算数值与在 conda 开发环境中运行一致，`signals.json` 与双眼稳定视图均正常生成。
-- macOS 构建结果与验证见 Release 资产；当前未做 Apple 公证（无 Developer ID 证书）。
+- Windows 安装包静默安装到临时目录成功（4351 个文件、约 4.19 GB），安装后的 `iHIT.exe` 可启动并进入引擎就绪；
+  随后用卸载器完成卸载，未留下安装目录或卸载注册项。
+- macOS 的 arm64 与 x86_64 两个 CI 任务均构建成功；检查 zip 内 `Info.plist` 的 bundle id 为 `org.ihit.desktop`、
+  主程序架构分别为 arm64 / x86_64，且不含 torch。产物见 Release 资产。
+- macOS 两个架构的打包后应用均在 GitHub Actions 的 macOS 15 runner 上通过启动烟雾测试：
+  直接运行 `.app` 内主程序后，`/api/engine` 进入 `engine_ready`，且报告 `mediapipe=true`、`locotrack=false`；
+  首页、`app.js` 和片段库接口均可访问。当前未做 Apple 公证（无 Developer ID 证书）。
