@@ -42,9 +42,10 @@ hiddenimports = [
 excludes = []
 
 if IS_MAC:
-    hiddenimports += ["webview.platforms.cocoa"]
-    # macOS 版固定走 MediaPipe CPU 路径，避免尝试收集 CUDA/torch。
-    excludes += ["torch", "torchvision", "torchaudio", "einops", "tkinter"]
+    # macOS 版也内置 LocoTrack：Apple Silicon torch 2.6（MPS/CPU），
+    # Intel Mac torch 2.2.2（仅 CPU）。不再排除 torch/einops。
+    hiddenimports += ["webview.platforms.cocoa", "torch", "einops"]
+    excludes += ["torchvision", "torchaudio", "tkinter"]
 else:
     hiddenimports += ["webview.platforms.winforms", "webview.platforms.edgechromium"]
     if BUNDLE_GPU:
@@ -109,12 +110,12 @@ if IS_MAC:
         name="iHIT.app",
         icon=icon_file,
         bundle_identifier="org.ihit.desktop",
-        version="1.0.0",
+        version="1.1.0",
         info_plist={
             "CFBundleDisplayName": "iHIT 交互三视图",
             "CFBundleName": "iHIT",
-            "CFBundleShortVersionString": "1.0.0",
-            "CFBundleVersion": "1.0.0",
+            "CFBundleShortVersionString": "1.1.0",
+            "CFBundleVersion": "1.1.0",
             "LSMinimumSystemVersion": "11.0",
             "NSHighResolutionCapable": True,
             "NSPrincipalClass": "NSApplication",

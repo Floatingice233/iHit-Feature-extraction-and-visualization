@@ -6,7 +6,7 @@
 界面沿用原 `web/` 的视觉样式（深色品牌标记、白色卡片、蓝色主色、琥珀/绿色/红色信号色），
 桌面封装只增加系统窗口、文件夹选择器、应用图标和用户数据目录，不改分析口径。
 
-发行页：<https://github.com/Floatingice233/iHit-Feature-extraction-and-visualization/releases/tag/ihit-desktop-v1.0.0>
+发行页：<https://github.com/Floatingice233/iHit-Feature-extraction-and-visualization/releases/tag/ihit-desktop-v1.1.0>
 
 ## 已包含的功能
 
@@ -14,7 +14,11 @@
   ① 速度、② 位置、③ 实景轨迹、④ 双眼稳定视图、⑤ 跟踪质检、⑥ 3D 眼球模型与时间轴。
 - 追踪方法：
   - **Windows 版**：内置 MediaPipe（CPU）与 LocoTrack（NVIDIA GPU + CUDA），启动后自动预热并显示可用状态。
-  - **macOS 版**：内置 MediaPipe（CPU）。LocoTrack 的现有实现固定依赖 NVIDIA CUDA，Apple Silicon / Intel Mac 上没有该路径，因此界面会自动禁用 LocoTrack。
+  - **macOS 版**：同时内置 MediaPipe（CPU）与 LocoTrack。
+    - Apple Silicon（M 系列）：LocoTrack 自动优先使用 **MPS**（Metal GPU 加速）；如果当前 macOS/PyTorch
+      的 MPS 前向自检失败，会记录原因并自动回退 **CPU**，不会把 MPS 当作唯一路径。
+    - Intel Mac：PyTorch 无 MPS，LocoTrack 使用 **CPU**。
+    - 界面上的“追踪方法”会显示实际选中的设备，如 `LocoTrack · CUDA`、`LocoTrack · MPS`、`LocoTrack · CPU`。
 - 片段库默认目录、搜索、病号/方向筛选、★ 标记、⚠ 异常标记都保留。
 - 桌面版增加“选择…”按钮，可用系统文件夹选择器指定片段目录。
 - 分析结果与缓存只写入本机用户目录；服务只监听 `127.0.0.1`，不上传视频或结果。
@@ -23,7 +27,7 @@
 
 ### Windows（64 位，Windows 10 1903+ / Windows 11）
 
-推荐从 Release 下载安装包 `iHIT-1.0.0-windows-x64-setup.exe`，双击安装；安装过程不需要管理员权限，
+推荐从 Release 下载安装包 `iHIT-1.1.0-windows-x64-setup.exe`，双击安装；安装过程不需要管理员权限，
 也不需要联网。安装完成后从开始菜单或桌面快捷方式启动。
 
 - 安装包约 1.7 GB，安装后约 4.3 GB；首次启动会预热模型，通常需要数十秒。
@@ -41,8 +45,8 @@
 
 从同一 Release 按芯片下载：
 
-- Apple Silicon（M1/M2/M3/M4…）：`iHIT-1.0.0-macOS-arm64.dmg`
-- Intel：`iHIT-1.0.0-macOS-x86_64.dmg`
+- Apple Silicon（M1/M2/M3/M4…）：`iHIT-1.1.0-macOS-arm64.dmg`
+- Intel：`iHIT-1.1.0-macOS-x86_64.dmg`
 
 打开 dmg，把 `iHIT.app` 拖到「应用程序」。
 
@@ -53,9 +57,11 @@
 > `xattr -dr com.apple.quarantine /Applications/iHIT.app` 后再启动。
 > 没有公证不等于应用会访问数据，但这是分发不受信任软件时需要你自行决定的信任边界。
 
-- macOS 版只使用 MediaPipe CPU 路径；没有 LocoTrack。
+- macOS 版已内置 LocoTrack 权重与 PyTorch（Apple Silicon 为 2.6.0，Intel 为 2.2.2）；
+  Apple Silicon 自动尝试 MPS、失败回退 CPU，Intel Mac 走 CPU。MediaPipe 仍是始终可用的备选方法。
+- 需要排障时可设置环境变量 `IHIT_LT_DEVICE=auto|cuda|mps|cpu` 强制设备；默认 `auto` 即上述策略。
 - 默认片段库在 `~/Library/Application Support/iHIT/clips/`，缓存、日志和 WebView 数据也在该目录下。
-- 首次启动会预热 MediaPipe，通常需要数十秒；状态变为「引擎就绪」后即可分析。
+- 首次启动会预热 MediaPipe 和 LocoTrack（MPS 会做一次极小前向自检），通常需要数十秒；状态变为「引擎就绪」后即可分析。
 
 ## 数据与隐私
 
@@ -99,14 +105,22 @@ PyInstaller 不能在 Windows 上交叉生成 macOS 可执行文件。CI 工作�
 上构建 `.app` / `.dmg` / `.zip`。工作流被放在仓库根 `.github/workflows/` 后：
 
 1. 推送到 `desktop-packaging` 分支或手动触发 `Build iHIT Desktop for macOS`；
-2. 两个 macOS 任务完成后，自动创建或更新 tag 为 `ihit-desktop-v1.0.0` 的 GitHub Release；
-3. `.dmg` 与 `.zip` 作为 Release 资产发布。
+2. 两个 macOS 任务先运行 `desktop/tests/locotrack_selftest.py`（真实权重 + 4 帧 256×256 前向），再构建 `.app` / `.dmg` / `.zip`；
+3. 打包后的应用做启动烟雾测试，要求 `/api/engine` 同时报告 `mediapipe=true`、`locotrack=true`，且设备状态可读；
+4. 两个任务完成后，自动创建或更新 tag 为 `ihit-desktop-v1.1.0` 的 GitHub Release，`.dmg`、`.zip` 与设备自检 JSON 一起发布。
+
+依赖按架构分开：
+
+- `desktop/requirements-macos-arm64.txt`：`torch==2.6.0` + `einops==0.8.2`（MPS / CPU）；
+- `desktop/requirements-macos-x86_64.txt`：`torch==2.2.2` + `einops==0.8.2`（CPU）。
 
 在 Mac 本机构建：
 
 ```bash
 cd ihit-app
-python3 -m pip install -r desktop/requirements-runtime.txt -r desktop/requirements-build.txt
+ARCH="$(uname -m)"; case "$ARCH" in arm64*) ARCH=arm64;; x86_64) ARCH=x86_64;; esac
+python3 -m pip install -r desktop/requirements-runtime.txt -r desktop/requirements-build.txt \
+  -r "desktop/requirements-macos-${ARCH}.txt"
 bash desktop/build_macos.sh
 ```
 
@@ -121,12 +135,13 @@ ihit-app/
 ├── web/                       # 原前端；新增“选择…”按钮（只在桌面窗口显示）
 └── desktop/
     ├── desktop_app.py         # 桌面入口：启动服务 + 原生窗口 + 文件夹选择器
-    ├── ihit.spec              # PyInstaller 配置（Win GPU / macOS CPU）
+    ├── ihit.spec              # PyInstaller 配置（Win GPU / macOS LocoTrack + MediaPipe）
     ├── build_windows.ps1      # Windows 构建
     ├── build_macos.sh         # macOS 构建 / DMG 打包
     ├── installer_windows.iss  # Windows 安装包脚本
     ├── make_icon.py           # 品牌图标生成
-    ├── requirements-*.txt     # 锁定依赖
+    ├── requirements-*.txt     # 锁定依赖（含 macOS arm64 / x86_64 各自的 torch）
+    ├── tests/locotrack_selftest.py
     └── ci/build-ihit-desktop.yml
 ```
 
@@ -137,7 +152,7 @@ ihit-app/
   并设置 `IHIT_CLIPS_DIR` 到默认片段库，因此不会尝试写入安装目录。
 - 未设置这些环境变量时，`python app.py` 的网页版行为与原来一致。
 
-## 验证记录
+## 验证记录（v1.0.0 封装阶段）
 
 - 干净构建环境：Python 3.9.25、mediapipe 0.10.21、protobuf 4.25.9、numpy 1.26.4、
   opencv-contrib-python 4.11.0.86、torch 2.6.0+cu124（RTX 4060 Laptop）。
@@ -153,3 +168,17 @@ ihit-app/
 - macOS 两个架构的打包后应用均在 GitHub Actions 的 macOS 15 runner 上通过启动烟雾测试：
   直接运行 `.app` 内主程序后，`/api/engine` 进入 `engine_ready`，且报告 `mediapipe=true`、`locotrack=false`；
   首页、`app.js` 和片段库接口均可访问。当前未做 Apple 公证（无 Developer ID 证书）。
+
+## v1.1.0：LocoTrack Mac 适配验证
+
+- 设备策略：`CUDA → MPS → CPU`（`IHIT_LT_DEVICE` 可强制指定）；MPS 在模型加载后做 4 帧 256×256 的极小前向自检，
+  失败会自动回退 CPU；模型权重用 `map_location='cpu'` 读取，兼容原 CUDA checkpoint；设置
+  `PYTORCH_ENABLE_MPS_FALLBACK=1` 允许 MPS 缺少的单个算子回退到 CPU。
+- Windows 回归（RTX 4060 Laptop，真实片段 `LL_positive_p13_11.mp4`，172 帧）：
+  - CUDA：gain 0.4579、r 0.7162、eye_amp_l 9.277、eye_amp_r 4.051；
+  - 强制 CPU：gain 0.4580、r 0.7160、eye_amp_l 9.279、eye_amp_r 4.047；
+  - 两条路径的扫视计数均为 l=2、r=2，头动峰 192.31°/s、头幅 20.26°，结果在数值误差内一致。
+- CPU 实测可用：模型加载约 0.3 秒；预热后 32 帧单块约 9.7 秒、96 帧单块约 12 秒（开发机 CPU）；
+  真实片段全流程 CPU 约 73 秒、CUDA 约 31 秒（含 MediaPipe 检测与后处理）。
+- CUDA 与 CPU 的 `locotrack_selftest.py` 均通过；macOS arm64 / x86_64 的 CI 自检、打包和启动结果见 Release 的
+  `locotrack_selftest_arm64.json` / `locotrack_selftest_x86_64.json` 与 Release 说明。

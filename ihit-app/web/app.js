@@ -2327,16 +2327,17 @@
   // ══════════════════════════════════════════════════════════════
   // 引擎状态 / 启动
   // ══════════════════════════════════════════════════════════════
-  function applyMethodAvailability(m) {
+  function applyMethodAvailability(m, device) {
     const sel = $('method-select');
     if (!sel || !m) return;
     const ok = !!m.locotrack;
     const opt = sel.querySelector('option[value="locotrack"]');
     if (opt) {
       opt.disabled = !ok;
+      const dev = device ? String(device).toUpperCase() : '';
       opt.textContent = ok
-        ? 'LocoTrack · GPU（默认，与验证口径一致）'
-        : 'LocoTrack · GPU（不可用：需 NVIDIA 显卡）';
+        ? ('LocoTrack' + (dev ? ' · ' + dev : '') + '（默认，与验证口径一致）')
+        : 'LocoTrack（不可用：缺少 torch 或权重）';
     }
     if (!ok && sel.value === 'locotrack') sel.value = 'mediapipe';
   }
@@ -2349,7 +2350,7 @@
       if (j.engine_ready) {
         chip.textContent = '引擎就绪';
         chip.className = 'chip chip-ok';
-        applyMethodAvailability(j.methods);
+        applyMethodAvailability(j.methods, j.locotrack_device);
         return;
       }
       if (j.error) {

@@ -14,7 +14,7 @@ import time
 import traceback
 
 APP_TITLE = "iHIT 交互三视图"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 APP_ID = "org.ihit.desktop"
 
 HERE = os.path.dirname(os.path.abspath(__file__))

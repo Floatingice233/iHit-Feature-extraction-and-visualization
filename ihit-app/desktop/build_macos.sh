@@ -5,7 +5,7 @@ set -euo pipefail
 # 因此该脚本既可在 Mac 本机运行，也由 GitHub Actions 的 macOS runner 调用。
 DESKTOP="$(cd "$(dirname "$0")" && pwd)"
 APP_ROOT="$(cd "$DESKTOP/.." && pwd)"
-VERSION="1.0.0"
+VERSION="1.1.0"
 ARCH="$(uname -m)"
 case "$ARCH" in
   arm64|arm64e) ARCH_LABEL="arm64" ;;
@@ -15,8 +15,15 @@ esac
 
 cd "$APP_ROOT"
 if [ "${IHIT_SKIP_PIP:-0}" != "1" ]; then
-  python -m pip install --disable-pip-version-check -r "$DESKTOP/requirements-runtime.txt"
-  python -m pip install --disable-pip-version-check -r "$DESKTOP/requirements-build.txt"
+  MAC_REQ="$DESKTOP/requirements-macos-${ARCH_LABEL}.txt"
+  if [ ! -f "$MAC_REQ" ]; then
+    echo "Missing architecture-specific requirements: $MAC_REQ" >&2
+    exit 1
+  fi
+  python -m pip install --disable-pip-version-check \
+    -r "$DESKTOP/requirements-runtime.txt" \
+    -r "$DESKTOP/requirements-build.txt" \
+    -r "$MAC_REQ"
 fi
 
 # 由 icon.iconset 组装 .icns

@@ -1,0 +1,4 @@
+# Apple Silicon（M 系列）LocoTrack 依赖：PyTorch 2.6 的 MPS 后端较新。
+# 注意：必须在 arm64 的 Python 环境中安装；x86_64 用另一份 requirements 文件。
+torch==2.6.0
+einops==0.8.2

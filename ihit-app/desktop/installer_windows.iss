@@ -1,7 +1,7 @@
 ; iHIT Windows 安装包（Inno Setup 6）
 ; 构建前先运行 build_windows.ps1 生成 .build\dist-win\iHIT。
 #define MyAppName "iHIT 交互三视图"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "iHIT Lab"
 #define MyAppExeName "iHIT.exe"
 

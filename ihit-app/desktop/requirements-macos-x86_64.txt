@@ -1,0 +1,4 @@
+# Intel Mac 的 LocoTrack 依赖：PyTorch 2.2.2 是最后一个提供 macOS x86_64
+# 官方轮子的稳定版本；Intel Mac 没有 MPS，运行时自动走 CPU。
+torch==2.2.2
+einops==0.8.2

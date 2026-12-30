@@ -15,7 +15,7 @@ $BuildRoot = Join-Path $Desktop ".build"
 $DistPath = Join-Path $BuildRoot "dist-win"
 $WorkPath = Join-Path $BuildRoot "pyi-win"
 $ReleaseDir = Join-Path $AppRoot "release\windows"
-$Version = "1.0.0"
+$Version = "1.1.0"
 
 if ($InstallDeps) {
     & $Python -m pip install --disable-pip-version-check -r (Join-Path $Desktop "requirements-runtime.txt")
@@ -56,6 +56,9 @@ if (-not $NoInstaller) {
     if ($Cmd) { $Iscc = $Cmd.Source }
     if (-not $Iscc) {
         foreach ($p in @(
+            "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
             "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
             "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
