@@ -50,6 +50,48 @@ jobs:
         run: |
           bash ihit-app/desktop/build_macos.sh
 
+      - name: Smoke-test packaged app
+        env:
+          IHIT_DATA_DIR: ${{ runner.temp }}/ihit-smoke-data
+          IHIT_CLIPS_DIR: ${{ runner.temp }}/ihit-smoke-clips
+          IHIT_PORT: "8897"
+        run: |
+          set -euo pipefail
+          APP="ihit-app/desktop/.build/dist-mac/iHIT.app"
+          LOGDIR="$RUNNER_TEMP/ihit-smoke-logs"
+          mkdir -p "$IHIT_DATA_DIR" "$IHIT_CLIPS_DIR" "$LOGDIR"
+          "$APP/Contents/MacOS/iHIT" > "$LOGDIR/app.log" 2>&1 &
+          APP_PID=$!
+          trap 'kill "$APP_PID" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 180); do
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              echo "App process exited early"
+              break
+            fi
+            if curl -fsS "http://127.0.0.1:8897/api/engine" > "$LOGDIR/engine.json" 2>/dev/null; then
+              if python -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')); sys.exit(0 if d.get('engine_ready') and d.get('methods',{}).get('mediapipe') and not d.get('methods',{}).get('locotrack') else 1)" "$LOGDIR/engine.json"; then
+                ready=1
+                break
+              fi
+            fi
+            sleep 1
+          done
+          echo "=== engine ==="
+          cat "$LOGDIR/engine.json" || true
+          echo "=== app log (tail) ==="
+          tail -n 60 "$LOGDIR/app.log" || true
+          if [ "$ready" != "1" ]; then
+            echo "Smoke test failed: packaged app did not become ready"
+            exit 1
+          fi
+          curl -fsS "http://127.0.0.1:8897/" | grep -q "iHIT 交互三视图"
+          curl -fsS "http://127.0.0.1:8897/static/app.js" | grep -q "choose_clips_folder"
+          curl -fsS "http://127.0.0.1:8897/api/clips?dir=" > /dev/null
+          echo "Smoke test passed"
+          kill "$APP_PID" 2>/dev/null || true
+          sleep 1
+
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
