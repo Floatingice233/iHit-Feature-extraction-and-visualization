@@ -23,6 +23,9 @@ import time
 
 import numpy as np
 
+# 在首次导入 torch 前允许 MPS 不支持的算子回退 CPU（详见 extract_features.py）。
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
@@ -38,7 +41,7 @@ CONJ_REV_R = -0.5
 
 # 两种追踪方法：
 #   locotrack  —— 与验证/出图口径一致：FaceMesh 只取查询帧与几何，逐帧点位由
-#                 LocoTrack（models/locotrack，GPU）跟踪；口径同 extract_features.method_locotrack
+#                 LocoTrack（models/locotrack，CUDA/MPS/CPU）跟踪；口径同 extract_features.method_locotrack
 #   mediapipe  —— 纯 CPU 逐帧 FaceMesh（原应用默认），无 GPU 时可用
 
 # MediaPipe 初始化较慢（约 40s，TF/XNNPACK），放在单独锁里预热一次
@@ -71,22 +74,24 @@ def warmup():
 
 
 def locotrack_available():
-    """LocoTrack 是否可用：torch + CUDA + einops + 权重齐全。"""
+    """LocoTrack 是否可用：torch + 可用推理设备（CUDA/MPS/CPU）+ einops + 权重。"""
     import importlib.util
     try:
-        import torch
-        if not torch.cuda.is_available():
+        if importlib.util.find_spec("torch") is None:
             return False
-    except Exception:                                        # noqa: BLE001
-        return False
-    try:
         if importlib.util.find_spec("einops") is None:
             return False
     except Exception:                                        # noqa: BLE001
         return False
     import extract_features as EF
     ck = os.path.join(str(EF.LT_DIR), "ckpt", "locotrack_base.ckpt")
-    return os.path.isfile(ck)
+    if not os.path.isfile(ck):
+        return False
+    try:
+        EF.locotrack_device()
+    except Exception:                                        # noqa: BLE001
+        return False
+    return True
 
 
 def _detect_and_dump(video_path, extra_ids, frames_dir, progress_cb,
@@ -255,15 +260,15 @@ def _tracks_from_locotrack(pred, vis, keep):
 def _run_locotrack_small(small, pts, t_query, res, chunk, overlap, scale,
                          progress_cb=None, cancel_event=None,
                          anchors=None, stats=None):
-    """LocoTrack 分块跟踪（GPU）—— 与 extract_features._run_locotrack 逐步同口径。
+    """LocoTrack 分块跟踪（CUDA/MPS/CPU）—— 与 extract_features._run_locotrack 同口径。
 
     输入 small  = 256×256 BGR 小图列表（读帧时顺带 cv2.resize(INTER_AREA) 得到，
                    等价于原实现里对整段 frames 做 cv2.resize）
          pts   = 查询帧上各点的**原帧像素坐标** (N,2)
          scale = [W/res, H/res]
-    返回 (pred (T,N,2) 原帧坐标, vis (T,N), 耗时s, 显存峰值MB)。
+    返回 (pred (T,N,2) 原帧坐标, vis (T,N), 耗时s, 显存/设备内存峰值MB)。
     分块 + 查询点接力：查询在块首帧，位置取上一块最后一个保留帧的预测；
-    CUDA OOM 自动退回 chunk=48/overlap=4（与 extract_features 相同）。
+    设备内存 OOM 自动退回 chunk=48/overlap=4（与 extract_features 相同）。
 
     锚定重定位（2026-12-27）：anchors = 与 pts 同序的 (T,2) MediaPipe 逐帧点（可 NaN）。
     某帧轨迹偏离锚 > EF.LT_ANCHOR_PX 时，用锚的位置重置查询、从该帧重跑。
@@ -274,6 +279,8 @@ def _run_locotrack_small(small, pts, t_query, res, chunk, overlap, scale,
 
     def _impl(ck, ov):
         model = EF._get_locotrack()          # 内含：权重/源码/CUDA 检查 + 缓存
+        # 取模型之后再查设备：MPS 自检失败时 _get_locotrack 已把设备回退到 CPU。
+        device = EF.locotrack_device()
         T = len(small)
         N = pts.shape[0]
         pred = np.full((T, N, 2), np.nan, np.float32)
@@ -287,7 +294,8 @@ def _run_locotrack_small(small, pts, t_query, res, chunk, overlap, scale,
             except Exception:                                # noqa: BLE001
                 ank = None
         n_anchor = 0
-        torch.cuda.reset_peak_memory_stats()
+        EF._lt_reset_peak(device)
+        EF._lt_sync(device)
         t0 = time.time()
         cur = np.asarray(pts, np.float32) / scale
         a = max(0, int(t_query))
@@ -302,8 +310,8 @@ def _run_locotrack_small(small, pts, t_query, res, chunk, overlap, scale,
                 vis[a:b] = 1.0
                 break
             vid = np.stack(seg).astype(np.float32) / 255.0 * 2.0 - 1.0
-            v = torch.from_numpy(vid).unsqueeze(0).cuda()
-            q = torch.zeros((1, N, 3), dtype=torch.float32, device="cuda")
+            v = torch.from_numpy(vid).unsqueeze(0).to(device)
+            q = torch.zeros((1, N, 3), dtype=torch.float32, device=device)
             q[0, :, 0] = 0.0
             q[0, :, 1] = torch.from_numpy(cur[:, 1])     # y
             q[0, :, 2] = torch.from_numpy(cur[:, 0])     # x
@@ -341,19 +349,19 @@ def _run_locotrack_small(small, pts, t_query, res, chunk, overlap, scale,
                 progress_cb(min(1.0, a / max(1, T - max(0, int(t_query)))))
         if stats is not None:
             stats["n_anchor"] = int(stats.get("n_anchor", 0)) + int(n_anchor)
+        EF._lt_sync(device)
         dt = time.time() - t0
-        peak = torch.cuda.max_memory_allocated() / 1024 ** 2
+        peak = EF._lt_peak_mb(device)
         return pred, vis, dt, peak
 
     try:
         return _impl(chunk, overlap)
     except RuntimeError as exc:
-        if "out of memory" not in str(exc).lower() or chunk <= 48:
+        msg = str(exc).lower()
+        if not any(k in msg for k in ("out of memory", "outofmemory",
+                                      "can't allocate memory")) or chunk <= 48:
             raise
-        try:
-            torch.cuda.empty_cache()
-        except Exception:                                    # noqa: BLE001
-            pass
+        EF._lt_empty_cache()
         return _impl(48, 4)
 
 
@@ -1141,7 +1149,8 @@ def process_clip(video_path, clip_name, display_name, job_dir, progress_cb=None,
     if preproc not in EF.PREPROC_MODES:
         raise RuntimeError(f"不支持的追踪前预处理：{preproc}，可选 {EF.PREPROC_MODES}")
     if method == "locotrack" and not locotrack_available():
-        raise RuntimeError("LocoTrack 不可用（需要 torch + NVIDIA CUDA 与 models/locotrack 权重）；"
+        raise RuntimeError("LocoTrack 不可用（需要 torch + 可用设备 CUDA/MPS/CPU、einops "
+                           "与 models/locotrack 权重）；"
                            "请改用 MediaPipe 方法")
 
     def _p(stage, frac, detail=""):
@@ -1185,7 +1194,7 @@ def process_clip(video_path, clip_name, display_name, job_dir, progress_cb=None,
         scale = np.array([W / 256.0, H / 256.0], np.float32)
 
         def _tr_prog(frac):
-            _p("LocoTrack 点跟踪", det_end + 0.02 + 0.26 * frac, "GPU 分块跟踪中…")
+            _p("LocoTrack 点跟踪", det_end + 0.02 + 0.26 * frac, "分块跟踪中…")
 
         # 2026-12-28：虹膜查询点吸附到瞳孔暗团质心（MediaPipe 虹膜点在小脸/大转角时可能偏到虹膜缘）
         _delta = {}
@@ -1231,8 +1240,10 @@ def process_clip(video_path, clip_name, display_name, job_dir, progress_cb=None,
         if missing:
             raise RuntimeError("查询帧未检出完整关键点（缺少：" + ", ".join(missing) +
                                "），LocoTrack 无法跟踪这些点；请改用 MediaPipe 方法")
+        _mem_txt = (f"显存 {peak_mb:.0f}MB" if peak_mb > 0
+                    else f"{EF.locotrack_device_name().upper()} 推理")
         _p("LocoTrack 点跟踪", 0.84,
-           f"查询帧 {fid} · 跟踪 {dt_track:.1f}s · 显存 {peak_mb:.0f}MB · {len(keep)} 点"
+           f"查询帧 {fid} · 跟踪 {dt_track:.1f}s · {_mem_txt} · {len(keep)} 点"
            + (f" · 锚定 {int(_st.get('n_anchor', 0))} 次" if _st.get("n_anchor") else "")
            + (f" · 种子吸附 {len(_delta)} 点" if _delta else ""))
         quality = None

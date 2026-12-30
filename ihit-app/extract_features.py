@@ -48,6 +48,11 @@ import sys
 import time
 from pathlib import Path
 
+# Apple Silicon 的 MPS 后端缺少个别算子（例如部分 3D 池化/5D 采样）时，
+# 允许 PyTorch 自动把该算子放到 CPU 执行，而不是整段推理失败。
+# 必须在首次 import torch 之前设置；本模块的 torch 都是延迟导入。
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
 import cv2
 import numpy as np
 import pandas as pd
@@ -1165,6 +1170,127 @@ def method_cotracker_offline(clips, files, args, seed=None, on_clip=None):
 # ═══════════════════════════════════════════════════════════════════
 LT_DIR = ROOT / "models" / "locotrack"
 _LT_CACHE = {}
+_LT_FORCED_DEVICE = None
+
+
+def _lt_mode():
+    return (os.environ.get("IHIT_LT_DEVICE") or "auto").strip().lower()
+
+
+def locotrack_device():
+    """LocoTrack 推理设备：auto→CUDA→MPS→CPU；可用 IHIT_LT_DEVICE 强制指定。
+
+    - Windows / Linux：有 CUDA 用 CUDA，否则 CPU；
+    - Apple Silicon：无 CUDA 时优先 MPS（PyTorch >= 2.3 的 Metal 后端），否则 CPU；
+    - Intel Mac：PyTorch 没有 MPS，走 CPU。
+    auto 模式下如果 MPS 实测不可用，_get_locotrack() 会把设备锁定到 CPU。
+    """
+    import torch
+    if _LT_FORCED_DEVICE is not None:
+        return _LT_FORCED_DEVICE
+    mode = _lt_mode()
+    if mode not in ("auto", "cuda", "mps", "cpu"):
+        raise RuntimeError(
+            f"IHIT_LT_DEVICE 只支持 auto/cuda/mps/cpu，当前为 {mode!r}")
+    if mode == "cpu":
+        return torch.device("cpu")
+    if mode == "cuda":
+        if not torch.cuda.is_available():
+            raise RuntimeError(
+                "IHIT_LT_DEVICE=cuda，但当前 PyTorch 没有可用的 CUDA 设备")
+        return torch.device("cuda")
+    if mode == "mps":
+        mps = getattr(torch.backends, "mps", None)
+        if mps is None or not mps.is_available():
+            raise RuntimeError(
+                "IHIT_LT_DEVICE=mps，但当前 PyTorch/Mac 没有可用的 MPS 后端")
+        return torch.device("mps")
+    # auto
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available() and getattr(mps, "is_built", lambda: True)():
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
+def locotrack_device_name():
+    """当前/首选设备名；设备初始化失败时返回 unavailable（供 UI 状态显示）。"""
+    try:
+        return str(locotrack_device())
+    except Exception:                                        # noqa: BLE001
+        return "unavailable"
+
+
+def _lt_sync(device=None):
+    """推理计时/读取结果前同步异步设备；CPU 为空操作。"""
+    import torch
+    d = locotrack_device() if device is None else torch.device(device)
+    try:
+        if d.type == "cuda":
+            torch.cuda.synchronize(d)
+        elif d.type == "mps":
+            torch.mps.synchronize()
+    except Exception:                                        # noqa: BLE001
+        pass
+
+
+def _lt_reset_peak(device=None):
+    import torch
+    d = locotrack_device() if device is None else torch.device(device)
+    if d.type == "cuda" and torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats(d)
+
+
+def _lt_peak_mb(device=None):
+    """CUDA 返回峰值显存；MPS 返回当前驱动分配；CPU 返回 0。单位 MB。"""
+    import torch
+    d = locotrack_device() if device is None else torch.device(device)
+    try:
+        if d.type == "cuda" and torch.cuda.is_available():
+            return float(torch.cuda.max_memory_allocated(d) / 1024 ** 2)
+        if d.type == "mps":
+            for fn in ("driver_allocated_memory", "current_allocated_memory"):
+                f = getattr(torch.mps, fn, None)
+                if callable(f):
+                    return float(f() / 1024 ** 2)
+    except Exception:                                        # noqa: BLE001
+        pass
+    return 0.0
+
+
+def _lt_empty_cache(device=None):
+    import torch
+    d = locotrack_device() if device is None else torch.device(device)
+    try:
+        if d.type == "cuda" and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        elif d.type == "mps":
+            torch.mps.empty_cache()
+    except Exception:                                        # noqa: BLE001
+        pass
+
+
+def _lt_force_cpu(reason):
+    global _LT_FORCED_DEVICE
+    import torch
+    _LT_FORCED_DEVICE = torch.device("cpu")
+    log(f"      !! LocoTrack 在 MPS 上不可用，自动回退 CPU：{reason}")
+
+
+def _probe_locotrack_model(model, device):
+    """MPS 启动自检：跑一次极小前向，提前发现不支持的算子/显存不足。"""
+    import torch
+    torch.manual_seed(0)
+    video = torch.zeros((1, 4, 256, 256, 3), dtype=torch.float32, device=device)
+    queries = torch.tensor(
+        [[[0.0, 128.0, 128.0], [0.0, 100.0, 160.0], [0.0, 90.0, 80.0]]],
+        dtype=torch.float32, device=device)
+    with torch.inference_mode():
+        out = model(video, queries)
+    _lt_sync(device)
+    if "tracks" not in out or not bool(torch.isfinite(out["tracks"]).all().item()):
+        raise RuntimeError("MPS 前向输出为空或包含非有限值")
 
 
 def _get_locotrack():
@@ -1180,12 +1306,22 @@ def _get_locotrack():
             "/resolve/main/locotrack_base.ckpt")
     if not src.exists():
         raise RuntimeError(f"缺少 LocoTrack 源码：{src}")
-    if not torch.cuda.is_available():
-        raise RuntimeError("LocoTrack 方法需要 NVIDIA 显卡 + CUDA（实现固定用 .cuda()）")
     if str(src) not in sys.path:
         sys.path.insert(0, str(src))
     from models.locotrack_model import load_model
-    m = load_model(ckpt_path=str(ckpt), model_size="base").cuda().eval()
+    device = locotrack_device()
+    log(f"      · LocoTrack 设备：{device.type.upper()}（torch {torch.__version__}）")
+    m = load_model(ckpt_path=str(ckpt), model_size="base").to(device).eval()
+    if device.type == "mps":
+        try:
+            _probe_locotrack_model(m, device)
+        except Exception as exc:                            # noqa: BLE001
+            if _lt_mode() != "auto":
+                raise RuntimeError(
+                    f"LocoTrack 在 MPS 上前向失败：{exc}；"
+                    "请设置 IHIT_LT_DEVICE=cpu 或 auto") from exc
+            _lt_force_cpu(str(exc).splitlines()[0] if str(exc) else exc.__class__.__name__)
+            m = m.to(locotrack_device()).eval()
     _LT_CACHE["m"] = m
     return m
 
@@ -1209,7 +1345,7 @@ LT_ANCHOR_MAX = 20
 
 def _run_locotrack(frames, pts, t_query=0, res=256, chunk=None, overlap=None,
                    anchors=None):
-    """返回 pred (T,N,2) 原帧坐标、vis (T,N)、耗时、显存峰值
+    """返回 pred (T,N,2) 原帧坐标、vis (T,N)、耗时、显存/设备内存峰值
 
     口径：**整帧 resize 到 res x res**。2026-10-22 实测，原生分辨率 ROI 裁切
     反而略差（3.58 vs 2.87px）——与论文「高分辨率下局部相关性有效感受野减小」一致。
@@ -1217,22 +1353,21 @@ def _run_locotrack(frames, pts, t_query=0, res=256, chunk=None, overlap=None,
     分块 + 查询点接力：查询点设在**块首帧**，位置由上一块最后一个保留帧接力。
     这一步是精度关键：整段一次送入或块间不接力会让漂移累积（实测 iris 243px → 2.07px）。
 
-    显存不足时自动退回小分块（chunk=48/ov=4，约 1.3 GB）。
+    设备内存不足时自动退回小分块（chunk=48/ov=4）。CUDA/MPS/CPU 由
+    locotrack_device() 选择，Windows 有 CUDA 时行为与旧版一致。
     """
     chunk = LT_CHUNK if chunk is None else chunk
     overlap = LT_OVERLAP if overlap is None else overlap
     try:
         return _run_locotrack_impl(frames, pts, t_query, res, chunk, overlap,
                                    anchors=anchors)
-    except RuntimeError as exc:                       # CUDA OOM → 降档重试
-        if "out of memory" not in str(exc).lower() or chunk <= 48:
+    except RuntimeError as exc:                       # 显存/内存 OOM → 降档重试
+        msg = str(exc).lower()
+        if not any(k in msg for k in ("out of memory", "outofmemory",
+                                      "can't allocate memory")) or chunk <= 48:
             raise
-        log(f"      !! 显存不足（chunk={chunk}），退回 chunk=48/overlap=4 重试")
-        try:
-            import torch
-            torch.cuda.empty_cache()
-        except Exception:                                      # noqa: BLE001
-            pass
+        log(f"      !! 设备内存不足（chunk={chunk}），退回 chunk=48/overlap=4 重试")
+        _lt_empty_cache()
         return _run_locotrack_impl(frames, pts, t_query, res, 48, 4,
                                    anchors=anchors)
 
@@ -1241,6 +1376,7 @@ def _run_locotrack_impl(frames, pts, t_query, res, chunk, overlap, anchors=None)
     """`_run_locotrack` 的实际实现（分块推理）"""
     import torch
     model = _get_locotrack()
+    device = locotrack_device()
     T = len(frames)
     H, W = frames[0].shape[:2]
     scale = np.array([W / res, H / res], np.float32)
@@ -1261,7 +1397,8 @@ def _run_locotrack_impl(frames, pts, t_query, res, chunk, overlap, anchors=None)
             ank = None
     n_anchor = 0
 
-    torch.cuda.reset_peak_memory_stats()
+    _lt_reset_peak(device)
+    _lt_sync(device)
     t0 = time.time()
     cur = np.asarray(pts, np.float32) / scale
     a = max(0, int(t_query))
@@ -1274,8 +1411,8 @@ def _run_locotrack_impl(frames, pts, t_query, res, chunk, overlap, anchors=None)
             vis[a:b] = 1.0
             break
         vid = np.stack(seg).astype(np.float32) / 255.0 * 2.0 - 1.0
-        v = torch.from_numpy(vid).unsqueeze(0).cuda()
-        q = torch.zeros((1, N, 3), dtype=torch.float32, device="cuda")
+        v = torch.from_numpy(vid).unsqueeze(0).to(device)
+        q = torch.zeros((1, N, 3), dtype=torch.float32, device=device)
         q[0, :, 0] = 0.0                                     # 查询在块首帧
         q[0, :, 1] = torch.from_numpy(cur[:, 1])              # y
         q[0, :, 2] = torch.from_numpy(cur[:, 0])              # x
@@ -1312,8 +1449,9 @@ def _run_locotrack_impl(frames, pts, t_query, res, chunk, overlap, anchors=None)
 
     if n_anchor:
         log(f"      · 锚定重定位 {n_anchor} 次")
+    _lt_sync(device)
     dt = time.time() - t0
-    peak = torch.cuda.max_memory_allocated() / 1024 ** 2
+    peak = _lt_peak_mb(device)
     return pred, vis, dt, peak
 
 
@@ -1420,38 +1558,42 @@ METHODS = {
     "locotrack": method_locotrack,
 }
 
-# 三种点跟踪方法在实现里都固定调用 .cuda()，没有 CPU 分支
-_CUDA_METHODS = ("cotracker_online", "cotracker_offline", "locotrack")
+# CoTracker 实现仍是 CUDA-only；LocoTrack 已支持 CUDA / MPS / CPU。
+_GPU_ONLY_METHODS = ("cotracker_online", "cotracker_offline")
+_TORCH_METHODS = ("locotrack",) + _GPU_ONLY_METHODS
 
 
 def check_method_requirements(methods):
     """跑之前先检查硬件与依赖，给出可执行的提示。
 
-    为什么要在入口拦：三种点跟踪方法都硬编码 `.cuda()`。在 macOS / Apple
-    Silicon / 无独显机器上，不拦的话要等模型加载完才抛
-    `AssertionError: Torch not compiled with CUDA enabled` —— 用户看到这个
-    完全不知道该怎么办。提前说清「只能跑 mediapipe」效率高得多。
+    LocoTrack 现在可在 CUDA / Apple Silicon MPS / CPU 上运行；只有 CoTracker
+    仍要求 CUDA。这里在建模前拦截缺 torch/einops 或 CoTracker 无 CUDA 的情况。
     """
-    need = [m for m in methods if m in _CUDA_METHODS]
-    if not need:
+    need_torch = [m for m in methods if m in _TORCH_METHODS]
+    if not need_torch:
         return
 
     try:
         import torch
+        import importlib.util
     except ImportError:
         raise SystemExit(
-            f"[错误] 方法 {need} 需要 PyTorch，但当前环境没装 torch。\n"
-            "   · 只想跑 mediapipe：改用  -m mediapipe  （纯 CPU，功能完整）\n"
-            "   · 要用点跟踪：按 README「安装 CoTracker」一节装 torch + CUDA 版")
-    if not torch.cuda.is_available():
+            f"[错误] 方法 {need_torch} 需要 PyTorch，但当前环境没装 torch。\n"
+            "   · 只想跑 mediapipe：改用  -m mediapipe（纯 CPU，功能完整）\n"
+            "   · LocoTrack：安装 desktop/requirements-macos-<arm64|x86_64>.txt\n"
+            "     （Windows 用 desktop/requirements-win-gpu.txt）")
+    if "locotrack" in need_torch and importlib.util.find_spec("einops") is None:
         raise SystemExit(
-            f"[错误] 方法 {need} 需要 NVIDIA 显卡 + CUDA，"
+            "[错误] locotrack 需要 einops，当前环境未安装。\n"
+            "   · LocoTrack 的 Mac 依赖：desktop/requirements-macos-<arch>.txt")
+    need_gpu = [m for m in need_torch if m in _GPU_ONLY_METHODS]
+    if need_gpu and not torch.cuda.is_available():
+        raise SystemExit(
+            f"[错误] 方法 {need_gpu} 需要 NVIDIA 显卡 + CUDA，"
             f"但 torch.cuda.is_available() = False。\n"
             f"   · 当前 torch {torch.__version__}\n"
-            "   · macOS / Apple Silicon / 无独显机器跑不了这三种方法"
-            "（实现固定用 .cuda()，没有 CPU 分支）\n"
-            "   · 请改用  -m mediapipe  （纯 CPU，能产出全部特征与诊断图）")
-    for m in need:
+            "   · CoTracker 仍为 CUDA-only；macOS 上请用 locotrack 或 mediapipe")
+    for m in need_torch:
         if m.startswith("cotracker"):
             try:
                 import cotracker                                  # noqa: F401

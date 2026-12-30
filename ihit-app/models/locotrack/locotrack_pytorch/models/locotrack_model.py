@@ -1067,7 +1067,9 @@ def load_model(ckpt_path=None, model_size='base'):
     ckpt_link = CHECKPOINT_LINK[model_size]
     state_dict = torch.hub.load_state_dict_from_url(ckpt_link, map_location='cpu')['state_dict']
   else:
-    state_dict = torch.load(ckpt_path)['state_dict']
+    # 权重先一律加载到 CPU，再按 locotrack_device() 搬到 CUDA / MPS / CPU。
+    # 这样 Mac（无 CUDA）与没有显卡的机器也能读取原始 CUDA checkpoint。
+    state_dict = torch.load(ckpt_path, map_location='cpu')['state_dict']
   state_dict = {k.replace('model.', ''): v for k, v in state_dict.items()}
 
   model = LocoTrack(model_size=model_size)

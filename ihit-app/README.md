@@ -11,7 +11,9 @@
 
 > 这是原项目 `2026.5.21 ihit` 的**独立应用副本**（同级目录）。
 > 复制了根目录核心脚本 + 几何实现 `lib/` + LocoTrack 模型 `models/locotrack`（45 MB），不含数据 / 结果 / 文献。
-> 追踪方法默认 **LocoTrack（GPU，与项目验证/诊断图同口径）**，另保留 **MediaPipe（CPU）** 备选。
+> 追踪方法默认 **LocoTrack（与项目验证/诊断图同口径）**，另保留 **MediaPipe（CPU）** 备选。
+> **v1.1.0 起 LocoTrack 已支持 macOS**：Apple Silicon 自动优先 MPS、失败回退 CPU，Intel Mac 使用 CPU；
+> 桌面版构建、安装包与设备选择见 [`desktop/README.md`](desktop/README.md)。
 
 ---
 
@@ -28,9 +30,9 @@ D:\Projects\conda_envs\eye_detection20260516\python.exe "D:\Documents\Lab Projec
 - 默认监听 `http://127.0.0.1:8765/`，启动后自动用默认浏览器打开；端口被占则自动往后找。
 - 可选参数：`--port 8800`、`--no-browser`。
 - 环境沿用项目 conda 环境 `eye_detection20260516`（mediapipe / opencv / numpy / pandas / scipy / Pillow；
-  LocoTrack 另需 torch + CUDA，该环境已装 torch 2.6.0+cu124，实测 RTX 4060 Laptop 可用）。
+  LocoTrack 另需 torch + einops；Windows 该环境已装 torch 2.6.0+cu124，实测 RTX 4060 Laptop 可用，Mac 装 `desktop/requirements-macos-<arch>.txt`）。
 - 服务启动后会在后台**预热**：FaceMesh（约 30–40 秒）+ LocoTrack 模型加载；右上角状态从「引擎预热中…」变「引擎就绪」。
-  无 CUDA 或缺少 `models/locotrack` 时，「追踪方法」里的 LocoTrack 会自动置灰并切到 MediaPipe。
+  没有可用推理设备（CUDA/MPS/CPU）、缺 torch/einops 或缺少 `models/locotrack` 时，「追踪方法」里的 LocoTrack 会自动置灰并切到 MediaPipe。
 
 ## 把它打包发给别人 / 在新电脑上部署
 
@@ -44,7 +46,7 @@ D:\Projects\conda_envs\eye_detection20260516\python.exe build_dist.py
 
 ### 2) 对方需要什么
 
-- Windows 电脑即可；**有 NVIDIA 显卡 + CUDA 才能用默认的 LocoTrack**，没有也能用（自动只用 MediaPipe）。
+- Windows / macOS 均可；Windows 有 NVIDIA 显卡 + CUDA 时最快；Apple Silicon Mac 自动用 MPS（失败回退 CPU），Intel Mac 用 CPU；MediaPipe 始终可用。
 - 一份 Python 3.9 环境及依赖（见 `requirements.txt`）。应用启动时会**自检缺包**：缺依赖会直接打印缺了哪个包和安装命令，不会莫名其妙崩。
 
 ### 3) 新电脑上的安装步骤（推荐）
@@ -137,7 +139,7 @@ env\Scripts\conda-unpack.exe
 - 关键点（两种方法共用同一趟 FaceMesh 关键点编号与检测参数：`GEOM_LANDMARKS ∪ CORNER_IDS`）：
   - **LocoTrack（默认）**：查询帧取前 30 帧中首个「双虹膜 + 鼻尖（+眼角）」齐全的帧（与 `_pick_query_all` 一致），
     对 256×256 小图序列按 `chunk=96 / overlap=8` 分块跟踪、块间以最后保留帧的预测接力；`ok = 有限 且 vis>0.5`；
-    坐标换回原帧尺度（`scale=[W/256, H/256]`）。与 `extract_features.method_locotrack` 同口径，CUDA OOM 时自动退到 48/4。
+     坐标换回原帧尺度（`scale=[W/256, H/256]`）。与 `extract_features.method_locotrack` 同口径，设备内存 OOM 时自动退到 48/4。
   - **MediaPipe**：逐帧 FaceMesh 点位，虹膜缺失时用同侧眼睑兜底（同 `method_mediapipe`）。
   - 几何（3D 头姿、标定、眼在眶内转角）两种方法都由**同一趟 FaceMesh 关键点**算，与 locotrack 方法的原实现一致。
 - 头角：`geometry_features.compute_head_pose`（18 点 + 标定人脸模型 `lib/face-model-calibrated.json` 的 solvePnP 欧拉角）；
@@ -235,8 +237,7 @@ ihit-app/
 
 - **串行处理**：任务队列一次只跑一个片段；连续投入会显示「排队中」。
 - **首次较慢**：FaceMesh/TensorFlow 导入约 30–40 秒（每进程一次）+ LocoTrack 模型加载；之前只是预热一次。
-- **LocoTrack 需要 NVIDIA GPU + CUDA**：模型直接 `.cuda()`（与原项目一致，无 CPU 分支）；本机实测显存峰值约 2.5 GB（chunk 96，
-  不足时自动退 48/4）。没有 GPU / CUDA 时界面会把 LocoTrack 选项置灰并自动改用 MediaPipe；也可手动选 `MediaPipe · CPU`。
+- **LocoTrack 设备**：v1.1.0 起支持 CUDA / MPS / CPU（`IHIT_LT_DEVICE=auto|cuda|mps|cpu`）。Windows 有 NVIDIA 显卡时走 CUDA（本机显存峰值约 2.5 GB，chunk 96，内存不足自动退 48/4）；Apple Silicon 自动先试 MPS，前向自检失败自动回退 CPU；Intel Mac 使用 CPU。没有 torch/einops 或权重时才会置灰，仍可手动选 `MediaPipe · CPU`。
 - **耗时参考**（RTX 4060 Laptop，预热后）：`LA_negative_p16_1.avi`（79 帧）LocoTrack 全流程约 14 s；`LL_positive_p13_11.mp4`（172 帧）
   首次含 CUDA 冷启动约 24 s 跟踪（后续应更快）。MediaPipe 方法同片段约 2–5 s。
 - **可选方法**：`locotrack`（默认）与 `mediapipe`；原项目的 `cotracker_online/offline` 未纳入。

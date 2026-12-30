@@ -68,7 +68,8 @@ _jobs = {}
 _jobs_lock = threading.Lock()
 _task_q = queue.Queue()
 _state = {"engine_ready": False, "engine_warming": True,
-          "methods": {"locotrack": False, "mediapipe": True}}
+          "methods": {"locotrack": False, "mediapipe": True},
+          "locotrack_device": None}
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -262,6 +263,11 @@ def _warm_loop():
     try:
         ENGINE.warmup()
         _state["methods"]["locotrack"] = bool(ENGINE.locotrack_available())
+        try:
+            import extract_features as EF
+            _state["locotrack_device"] = EF.locotrack_device_name()
+        except Exception:                                    # noqa: BLE001
+            _state["locotrack_device"] = None
         _state["engine_ready"] = True
     except Exception as exc:                                 # noqa: BLE001
         _state["error"] = str(exc) or exc.__class__.__name__
@@ -519,8 +525,8 @@ class Handler(BaseHTTPRequestHandler):
                 pass  # 预热中，仍需真正尝试加载；交给工作线程报错也行
             elif not _state["engine_warming"]:
                 self._drain(length)
-                return self._json(400, {"error": "当前环境 LocoTrack 不可用（需 NVIDIA GPU + CUDA，"
-                                                  "或缺少 models/locotrack 权重）；请改用 MediaPipe 方法"})
+                return self._json(400, {"error": "当前环境 LocoTrack 不可用（需要 torch 与可用的 CUDA/MPS/CPU 设备，"
+                                                  "或缺少 einops / models/locotrack 权重）；请改用 MediaPipe 方法"})
         preproc = (q.get("preproc") or ["none"])[0].strip().lower() or "none"
         if preproc not in _PREPROC_OK:
             self._drain(length)
@@ -618,8 +624,8 @@ class Handler(BaseHTTPRequestHandler):
                                               f"可选：{' / '.join(ENGINE.METHODS)}"})
         if method == "locotrack" and not _state["methods"].get("locotrack") \
                 and not _state["engine_warming"]:
-            return self._json(400, {"error": "当前环境 LocoTrack 不可用（需 NVIDIA GPU + CUDA，"
-                                              "或缺少 models/locotrack 权重）；请改用 MediaPipe 方法"})
+            return self._json(400, {"error": "当前环境 LocoTrack 不可用（需要 torch 与可用的 CUDA/MPS/CPU 设备，"
+                                              "或缺少 einops / models/locotrack 权重）；请改用 MediaPipe 方法"})
         preproc = (q.get("preproc") or ["none"])[0].strip().lower() or "none"
         if preproc not in _PREPROC_OK:
             return self._json(400, {"error": f"不支持的追踪前预处理 {preproc}，可选：none / clahe / sharp / clahe_sharp"})
@@ -686,7 +692,7 @@ def _preflight():
         print("    conda create -n ihit-app python=3.9 -y", flush=True)
         print("    conda activate ihit-app", flush=True)
         print("    pip install -r requirements.txt", flush=True)
-        print("  需要 LocoTrack（NVIDIA 显卡）再装：pip install -r requirements-gpu.txt", flush=True)
+        print("  需要 LocoTrack：Windows 装 desktop/requirements-win-gpu.txt；macOS 装 desktop/requirements-macos-<arch>.txt", flush=True)
         print("  只装 requirements.txt 也能用：会自动改用 MediaPipe 方法", flush=True)
         print("=" * 60, flush=True)
         sys.exit(2)
@@ -716,7 +722,7 @@ def start_server(port=8765, open_browser=True):
     print("=" * 56, flush=True)
     print("  iHIT 交互三视图 已启动", flush=True)
     print(f"  打开浏览器访问：{url}", flush=True)
-    print("  追踪方法：LocoTrack（需 NVIDIA GPU+CUDA，启动后自检）· MediaPipe（始终可用）",
+    print("  追踪方法：LocoTrack（CUDA/MPS/CPU 自动选择，启动后自检）· MediaPipe（始终可用）",
           flush=True)
     print(f"  片段库目录：{CLIPS_DIR}（把视频放进去，网页里可直接选）", flush=True)
     print("  按 Ctrl+C 结束服务", flush=True)
