@@ -178,7 +178,16 @@ ihit-app/
   - CUDA：gain 0.4579、r 0.7162、eye_amp_l 9.277、eye_amp_r 4.051；
   - 强制 CPU：gain 0.4580、r 0.7160、eye_amp_l 9.279、eye_amp_r 4.047；
   - 两条路径的扫视计数均为 l=2、r=2，头动峰 192.31°/s、头幅 20.26°，结果在数值误差内一致。
+  - 两条路径的虹膜/眼角轨迹逐点最大差约 0.005 px，没有出现设备相关的轨迹偏移。
 - CPU 实测可用：模型加载约 0.3 秒；预热后 32 帧单块约 9.7 秒、96 帧单块约 12 秒（开发机 CPU）；
   真实片段全流程 CPU 约 73 秒、CUDA 约 31 秒（含 MediaPipe 检测与后处理）。
-- CUDA 与 CPU 的 `locotrack_selftest.py` 均通过；macOS arm64 / x86_64 的 CI 自检、打包和启动结果见 Release 的
-  `locotrack_selftest_arm64.json` / `locotrack_selftest_x86_64.json` 与 Release 说明。
+- CUDA 与强制 CPU 的 `locotrack_selftest.py` 均通过；Windows v1.1.0 打包后的 `iHIT.exe` 报告
+  `locotrack=true, mediapipe=true, locotrack_device="cuda"`，并重新跑通 MediaPipe（79 帧）与 LocoTrack（172 帧）
+  真实片段；v1.1.0 安装包也已通过静默安装→启动→引擎就绪→卸载测试。
+- macOS arm64（M 系列）CI：`torch 2.6.0`，`mps_built=true`、`mps_available=true`，`locotrack_selftest.py`
+  实际选择 **MPS**，4 帧 256×256 前向 0.377 秒、峰值约 1135 MB，轨迹有限；
+  打包后的 `.app` 启动烟雾测试也报告 `locotrack=true` 并带非空 `locotrack_device`。
+- macOS x86_64（Intel）CI：`torch 2.2.2`，无可用 MPS，自检实际选择 **CPU**，4 帧前向 7.211 秒、轨迹有限；
+  打包后的 `.app` 同样通过 `locotrack=true` 的启动烟雾测试。
+- 完整自检记录随 Release 发布：`locotrack_selftest_arm64.json`（device=mps）与
+  `locotrack_selftest_x86_64.json`（device=cpu）。当前未做 Apple 公证（无 Developer ID 证书）。
