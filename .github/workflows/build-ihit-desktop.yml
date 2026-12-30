@@ -1,0 +1,87 @@
+name: Build iHIT Desktop for macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - desktop-packaging
+    paths:
+      - "ihit-app/**"
+      - ".github/workflows/build-ihit-desktop.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show runner architecture
+        run: |
+          uname -a
+          uname -m
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --upgrade pip
+          python -m pip install --disable-pip-version-check \
+            -r ihit-app/desktop/requirements-runtime.txt \
+            -r ihit-app/desktop/requirements-build.txt
+
+      - name: Build .app and .dmg
+        env:
+          IHIT_ARCH: ${{ matrix.arch }}
+          IHIT_SKIP_PIP: "1"
+        run: |
+          bash ihit-app/desktop/build_macos.sh
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: iHIT-macOS-${{ matrix.arch }}
+          path: |
+            ihit-app/release/macos/*.dmg
+            ihit-app/release/macos/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build-macos
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create or update release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ihit-desktop-v1.0.0
+          name: iHIT Desktop v1.0.0 · macOS
+          body: |
+            iHIT 交互三视图 macOS 桌面版（Apple Silicon / Intel 分开下载）。
+
+            - macOS 版使用 MediaPipe CPU 跟踪路径；LocoTrack 需要 NVIDIA CUDA，macOS 不可用。
+            - 当前为 ad-hoc 签名、未公证的开发版。下载后若被 Gatekeeper 拦截，请右键应用 → 打开，或在“隐私与安全性”中允许。
+            - 使用说明和已知限制见仓库内 `ihit-app/desktop/README.md`。
+          files: |
+            artifacts/*.dmg
+            artifacts/*.zip
+          fail_on_unmatched_files: true

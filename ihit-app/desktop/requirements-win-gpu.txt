@@ -1,0 +1,5 @@
+# Windows 可选 GPU 组件：让 LocoTrack 在打包后的应用里继续可用。
+# macOS 没有 NVIDIA CUDA，不安装本文件；macOS 版使用 MediaPipe CPU 路径。
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124
+einops==0.8.2

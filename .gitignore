@@ -1,0 +1,12 @@
+# Runtime / build outputs
+ihit-app/cache/
+ihit-app/dist/
+ihit-app/release/
+ihit-app/clips/
+ihit-app/python_path.txt
+ihit-app/desktop/.build/
+ihit-app/desktop/icon.icns
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store

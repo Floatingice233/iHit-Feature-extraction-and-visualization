@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iHIT 交互三视图</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 40 40" width="34" height="34">
+        <rect x="2" y="2" width="36" height="36" rx="10" fill="#0f172a"/>
+        <path d="M7 24 C12 24 12 12 17 12 C22 12 22 29 27 29 C31 29 31 18 34 18"
+              fill="none" stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round"/>
+        <circle cx="17" cy="12" r="2.4" fill="#22c55e"/>
+        <circle cx="27" cy="29" r="2.4" fill="#ef4444"/>
+      </svg>
+    </div>
+    <div class="brand-text">
+      <h1>iHIT 交互三视图</h1>
+      <p>头脉冲试验 · 角速度 / 眶内位置 / 实景轨迹</p>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <span id="engine-chip" class="chip chip-warm">引擎预热中…</span>
+    <button id="btn-mark-bad" class="btn btn-ghost hidden" type="button" title="把当前片段标为异常数据（只做标记，不改数值）">标记异常</button>
+    <button id="btn-reset" class="btn btn-ghost hidden" type="button" title="回到上传页，从本机选择 / 拖入视频片段">从外部导入片段</button>
+  </div>
+</header>
+
+<main class="main">
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="片段库">
+      <div class="sb-head">
+        <span class="sb-title">片段库</span>
+        <span class="sb-count" id="lib-count"></span>
+      </div>
+      <div class="sb-path">
+        <input id="lib-dir" class="sb-input" type="text" spellcheck="false"
+               placeholder="片段文件夹路径（留空用默认目录）" aria-label="片段文件夹路径">
+        <button id="lib-browse" class="btn sb-btn hidden" type="button"
+                title="选择本机上的片段文件夹">选择…</button>
+        <button id="lib-load" class="btn sb-btn" type="button">读取</button>
+      </div>
+      <div class="sb-search">
+        <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 13l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <input id="lib-search" type="text" placeholder="搜索片段名 / 病号 / 方向" spellcheck="false" aria-label="搜索片段">
+        <button id="lib-search-clear" class="sb-clear hidden" type="button" title="清空搜索">×</button>
+      </div>
+      <div class="sb-selects">
+        <select id="lib-patient" aria-label="按病号筛选"><option value="all">全部病号</option></select>
+        <select id="lib-canal" aria-label="按方向筛选"><option value="all">全部方向</option></select>
+      </div>
+      <div class="sb-filters" id="lib-filters" role="group" aria-label="筛选片段">
+        <button class="sb-chip active" type="button" data-f="all">全部</button>
+        <button class="sb-chip" type="button" data-f="star">★ 已标记</button>
+        <button class="sb-chip" type="button" data-f="unstar">未标记</button>
+        <button class="sb-chip" type="button" data-f="bad" title="只看我标为「异常」的片段">⚠ 异常</button>
+      </div>
+      <div class="sb-msg" id="lib-msg"></div>
+      <div class="sb-list" id="lib-list"></div>
+    </aside>
+    <div class="workspace">
+
+  <!-- ① 投入片段 -->
+  <section id="view-upload" class="view">
+    <div id="dropzone" class="dropzone" tabindex="0" role="button"
+         aria-label="拖入或点击选择视频片段">
+      <div class="dz-ring">
+        <svg viewBox="0 0 48 48" width="46" height="46" aria-hidden="true">
+          <path d="M24 32V14M24 14l-8 8M24 14l8 8" fill="none" stroke="#2563eb"
+                stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M10 34c0 3.3 2.7 6 6 6h16c3.3 0 6-2.7 6-6" fill="none"
+                stroke="#2563eb" stroke-width="3.2" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <h2>把视频片段拖到这里</h2>
+      <p class="dz-sub">或点击选择文件　·　支持 .mp4 / .avi / .mkv / .mov</p>
+      <input type="file" id="file-input" accept=".mp4,.avi,.mkv,.mov,video/*" hidden>
+      <div class="dz-options">
+        <label class="field">
+          <span>半规管方向</span>
+          <select id="canal-select">
+            <option value="auto" selected>自动识别（按文件名前缀）</option>
+            <option value="LL">LL · 左水平半规管</option>
+            <option value="RL">RL · 右水平半规管</option>
+            <option value="LA">LA · 左前半规管</option>
+            <option value="RA">RA · 右前半规管</option>
+            <option value="LP">LP · 左后半规管</option>
+            <option value="RP">RP · 右后半规管</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>追踪方法</span>
+          <select id="method-select">
+            <option value="locotrack" selected>LocoTrack · GPU（默认，与验证口径一致）</option>
+            <option value="mediapipe">MediaPipe · CPU（逐帧检测）</option>
+          </select>
+        </label>
+        <label class="field" title="追踪前预处理：读帧后先对图像做处理，再送入 MediaPipe 识别与 LocoTrack 跟踪（不是显示开关）。默认 none；实测对跟踪稳定性无明显收益，仅用于 A/B 对比">
+          <span>追踪前预处理</span>
+          <select id="preproc-select">
+            <option value="none" selected>无（原帧，默认）</option>
+            <option value="clahe">灰度增强 CLAHE(2.0)</option>
+            <option value="sharp">锐化（反锐化掩膜）</option>
+            <option value="clahe_sharp">CLAHE + 锐化</option>
+          </select>
+        </label>
+      </div>
+      <div id="dz-error" class="dz-error hidden"></div>
+    </div>
+
+  </section>
+
+  <!-- ② 处理中 -->
+  <section id="view-processing" class="view hidden">
+    <div class="proc-card">
+      <div class="proc-top">
+        <div class="proc-file" id="proc-file"></div>
+        <div class="proc-pct" id="proc-pct">0%</div>
+      </div>
+      <div class="progress-track" aria-hidden="true">
+        <div class="progress-bar" id="proc-bar"></div>
+      </div>
+      <div class="proc-row">
+        <span class="proc-stage" id="proc-stage">准备中…</span>
+        <span class="proc-detail" id="proc-detail"></span>
+      </div>
+      <p class="proc-note" id="proc-note">
+        正在逐帧提取眼眶-虹膜关键点、解算 3D 头姿并生成三视图信号。请保持页面打开。
+      </p>
+      <div class="proc-actions hidden" id="proc-actions">
+        <button class="btn btn-primary" id="btn-proc-back" type="button">返回重新选择</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ③ 结果 -->
+  <section id="view-result" class="view hidden">
+    <div class="result-head">
+      <div class="result-title">
+        <span id="res-clip" class="res-clip"></span>
+        <span id="res-canal" class="tag tag-canal"></span>
+        <span id="res-method" class="tag tag-method"></span>
+        <label id="eye-mode-field" class="eye-mode-field hidden"
+               title="眼动曲线口径：眶内 2D 为原三联图口径；3D 正脸校正用每帧 6DoF 头姿与标定人脸模型做透视校正后计算，去除了头部转动耦合与透视缩短（需要该片段头姿求解成功）">
+          <span>眼动口径</span>
+          <select id="eye-mode-select">
+            <option value="orbit">眶内 2D（原口径）</option>
+            <option value="rect3d">3D 正脸校正</option>
+          </select>
+        </label>
+        <label id="quality-field" class="eye-mode-field hidden"
+               title="新方案 · 独立质检：FB 闸门（正反向跟踪误差）+ MediaPipe 逐帧仲裁。只增一栏，不改原口径">
+          <input type="checkbox" id="chk-quality"><span>⑤ 质检（新方案）</span>
+        </label>
+      </div>
+      <div class="result-sub" id="res-sub"></div>
+    </div>
+
+    <div class="viz-grid">
+      <div class="plots">
+        <div class="plot-card"><canvas id="plot-v"></canvas></div>
+        <div class="plot-card"><canvas id="plot-p"></canvas></div>
+      </div>
+      <div class="overlay-col">
+        <div class="ov-head">
+          <div class="ov-title">③ 实际轨迹（实景叠加；蓝→黄 = 先→后）</div>
+          <div class="ov-toggles" role="group" aria-label="实景叠加显示项">
+            <label class="ov-toggle" title="显示 / 隐藏轨迹线与起终点标记">
+              <input type="checkbox" id="chk-traj" checked><span>轨迹</span>
+            </label>
+            <label class="ov-toggle" title="显示 / 隐藏虹膜圈、眼角点与鼻尖标记">
+              <input type="checkbox" id="chk-landmarks" checked><span>关键点</span>
+            </label>
+          </div>
+        </div>
+        <div class="ov-wrap"><canvas id="plot-o"></canvas></div>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div class="eyes-col">
+        <div class="ov-head">
+          <div class="ov-title">④ 双眼稳定视图</div>
+          <div class="ov-toggles" role="group" aria-label="双眼稳定视图标注显示项">
+            <label class="ov-toggle" title="显示 / 隐藏眼角基准点与虹膜提示环">
+              <input type="checkbox" id="chk-eye-marks" checked><span>标注</span>
+            </label>
+            <label class="ov-toggle" title="对④中的追踪点做时间平滑（仅显示，不改任何数值）">
+              <input type="checkbox" id="chk-eye-smooth" checked><span>平滑</span>
+            </label>
+            <label class="ov-toggle" title="对④的眼区图像做 CLAHE 灰度增强（仅显示，不改任何数值/不重算跟踪）">
+              <input type="checkbox" id="chk-eye-enh"><span>增强</span>
+            </label>
+            <label class="ov-toggle" title="实验：用部分弧几何拟合瞳孔圆（3 类暗核 + 轮廓约束圆拟合 + 遮挡时按可见弧外推；仅显示，不改任何数值）">
+              <input type="checkbox" id="chk-eye-arc"><span>弧拟合(实验)</span>
+            </label>
+          </div>
+        </div>
+        <div class="eyes-sub">眼角对齐去头动；随进度条同步，剩余即眼球相对眼眶运动。<br>大圈＝追踪点提示环（ROI）；<span style="color:#b45309">黄色虚线圈</span>＝环内暗区二次定位（暗瞳等效圆，Otsu + 前后帧连续选块）；开启「弧拟合(实验)」后，能可靠拟合的帧改画<span style="color:#0e7490">青色实线圈</span>（部分弧几何拟合，遮挡帧按可见弧外推、不可靠帧回退黄圈），仅显示、不改数值。</div>
+        <div class="eyegif-grid">
+          <figure class="eyegif-item">
+            <div class="eyegif-frame" id="eye-l-frame">
+              <canvas id="eye-l" aria-label="病人左眼稳定视图"></canvas>
+              <div class="eyegif-empty" id="eye-l-empty">处理中…</div>
+            </div>
+            <figcaption>
+              <span class="eyegif-name"><i class="dot" style="background:#16a34a"></i>病人左眼</span>
+              <span class="eyegif-meta" id="eye-l-meta"></span>
+              <button id="eye-l-save" class="eyegif-dl" type="button">保存当前帧</button>
+            </figcaption>
+          </figure>
+          <figure class="eyegif-item">
+            <div class="eyegif-frame" id="eye-r-frame">
+              <canvas id="eye-r" aria-label="病人右眼稳定视图"></canvas>
+              <div class="eyegif-empty" id="eye-r-empty">处理中…</div>
+            </div>
+            <figcaption>
+              <span class="eyegif-name"><i class="dot" style="background:#dc2626"></i>病人右眼</span>
+              <span class="eyegif-meta" id="eye-r-meta"></span>
+              <button id="eye-r-save" class="eyegif-dl" type="button">保存当前帧</button>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+
+    <section id="quality-panel" class="quality-panel hidden">
+      <div class="ov-head">
+        <div class="ov-title">⑤ 新方案 · 跟踪质检（FB 闸门 + MediaPipe 逐帧仲裁）</div>
+        <div class="q-badges" id="q-badges"></div>
+      </div>
+      <div class="q-body">
+        <canvas id="plot-q"></canvas>
+        <div class="q-note" id="q-note"></div>
+      </div>
+    </section>
+
+    <section id="eye3d-panel" class="eye3d-panel">
+      <div class="ov-head">
+        <div class="ov-title">⑥ 3D 眼球模型（随进度条同步）</div>
+        <div class="eye3d-axis" id="eye3d-axis"></div>
+      </div>
+      <div class="eye3d-grid">
+        <figure class="eye3d-item">
+          <canvas id="eye3d-l" aria-label="病人左眼 3D 眼球"></canvas>
+          <figcaption class="eye3d-cap"><span>病人左眼</span><span id="eye3d-val-l">—</span></figcaption>
+        </figure>
+        <figure class="eye3d-item">
+          <canvas id="eye3d-r" aria-label="病人右眼 3D 眼球"></canvas>
+          <figcaption class="eye3d-cap"><span>病人右眼</span><span id="eye3d-val-r">—</span></figcaption>
+        </figure>
+      </div>
+      <div class="eye3d-note">球体=眼球模型，瞳孔按「眼位(°)」绕<b id="eye3d-axis-name">水平</b>轴转动（与 ② 同一条眼位曲线；画出来的是眼在眶内的相对偏转，不是绝对视线方向）。<span id="eye3d-warn" class="eye3d-warn" hidden></span></div>
+    </section>
+
+    <div class="timeline">
+      <div class="tl-row tl-controls">
+        <button id="btn-play" class="btn btn-primary btn-icon" type="button" title="播放 / 暂停（空格）">
+          <svg id="ico-play" viewBox="0 0 24 24" width="18" height="18"><path d="M7 4.5v15l13-7.5-13-7.5z" fill="currentColor"/></svg>
+          <svg id="ico-pause" class="hidden" viewBox="0 0 24 24" width="18" height="18"><rect x="6" y="4.5" width="4.2" height="15" rx="1" fill="currentColor"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1" fill="currentColor"/></svg>
+        </button>
+        <button id="btn-prev" class="btn btn-icon" type="button" title="上一帧（←）">‹</button>
+        <button id="btn-next" class="btn btn-icon" type="button" title="下一帧（→）">›</button>
+        <label class="inline-field">慢放
+          <select id="speed-select">
+            <option value="0.05">0.05×</option>
+            <option value="0.1" selected>0.1×</option>
+            <option value="0.25">0.25×</option>
+            <option value="0.5">0.5×</option>
+            <option value="1">1×</option>
+          </select>
+        </label>
+        <div class="tl-readout">
+          <span id="tl-time" class="num">0.0 ms</span>
+          <span class="sep">·</span>
+          <span id="tl-frame" class="num">帧 0 / 0</span>
+        </div>
+      </div>
+
+      <div class="slider-wrap">
+        <input type="range" id="time-slider" min="0" max="0" step="1" value="0"
+               aria-label="时间进度">
+      </div>
+
+      <div class="hud" id="hud"></div>
+      <div class="tl-hint">拖动进度条、在左图上按住拖动，或按 ← / → 逐帧查看；数字为当前帧的曲线读数。③ 面板右上角可关闭「轨迹 / 关键点」叠加，④ 面板可关闭「标注」；① ② ③ ④ 共享同一当前帧。</div>
+    </div>
+  </section>
+
+    </div>
+  </div>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

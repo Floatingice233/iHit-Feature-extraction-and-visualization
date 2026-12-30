@@ -1,0 +1,23 @@
+# iHIT 交互三视图（ihit-app）运行依赖
+# 已在 Windows + Python 3.9 下验证（与开发机 conda 环境 eye_detection20260516 对齐：实测版本见下）。
+#
+#   conda create -n ihit-app python=3.9 -y
+#   conda activate ihit-app
+#   pip install -r requirements.txt
+#
+# 注意：
+#   · mediapipe 必须保留 Solutions API（0.10.x），更新的版本（0.10.30+）已移除 mp.solutions；
+#     若在 Apple Silicon 上遇到 GraphConfig 初始化失败，把 mediapipe 改为 0.10.14（protobuf 改为 >=4.25.3,<5）。
+#   · numpy 必须 < 2（mediapipe 0.10.x 与 numpy 2.x 不兼容）。
+#   · opencv 由 mediapipe 依赖的 opencv-contrib-python 提供，不要另装 opencv-python 以免两份 cv2 冲突。
+#   · LocoTrack（GPU 点跟踪）依赖不在本文件：见 requirements-gpu.txt。
+#     不装也能运行，应用会自动只用 MediaPipe 方法。
+#   · 应用运行时不需要 matplotlib（那张静态三联图的绘图库）；本包已省略。
+
+mediapipe==0.10.11
+protobuf==3.20.3
+numpy==1.26.4
+opencv-contrib-python==4.11.0.86
+pandas==2.3.3
+scipy==1.13.1
+Pillow==11.3.0

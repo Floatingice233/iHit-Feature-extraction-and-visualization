@@ -1,0 +1,13 @@
+# 可选：LocoTrack 点跟踪（GPU）依赖
+# 仅当接收方有 NVIDIA 显卡并想用默认的 LocoTrack 方法时需要；
+# 不安装时应用仍可运行，会自动置灰 LocoTrack 并改用 MediaPipe。
+#
+#   conda activate ihit-app
+#   pip install -r requirements-gpu.txt
+#
+# 这里固定为开发机验证过的 CUDA 12.4 轮子（RTX 4060 Laptop 实测可用）。
+# 显卡驱动较老时请换成匹配的 CUDA 版本（如 cu121），或参考 https://pytorch.org/get-started/locally/
+
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124
+einops==0.8.2

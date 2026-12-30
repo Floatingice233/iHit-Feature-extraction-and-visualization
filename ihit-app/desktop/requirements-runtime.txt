@@ -1,0 +1,12 @@
+# iHIT 桌面版运行时依赖（Windows / macOS 通用，CPU / MediaPipe 路径）
+# 说明：
+#   - 0.10.11 已无法从当前 PyPI 重新获取，这里改用仍保留 mp.solutions API 的 0.10.21。
+#   - numpy 必须 < 2；protobuf 需与 mediapipe 0.10.21 匹配（>=4.25.3,<5）。
+#   - 只安装 opencv-contrib-python，避免同时混入 opencv-python / headless 两份 cv2。
+mediapipe==0.10.21
+protobuf>=4.25.3,<5
+numpy==1.26.4
+opencv-contrib-python==4.11.0.86
+pandas==2.3.3
+scipy==1.13.1
+Pillow==11.3.0
